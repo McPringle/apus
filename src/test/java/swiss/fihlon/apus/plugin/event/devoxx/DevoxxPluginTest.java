@@ -17,13 +17,14 @@
  */
 package swiss.fihlon.apus.plugin.event.devoxx;
 
-import org.jspecify.annotations.Nullable;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.MountableFile;
 import swiss.fihlon.apus.configuration.AppConfig;
 import swiss.fihlon.apus.event.Language;
@@ -32,8 +33,10 @@ import swiss.fihlon.apus.event.Session;
 import swiss.fihlon.apus.event.SessionImportException;
 import swiss.fihlon.apus.event.Speaker;
 import swiss.fihlon.apus.event.Track;
-import swiss.fihlon.apus.util.FixedPortContainer;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
@@ -46,34 +49,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+@Testcontainers
 class DevoxxPluginTest {
 
-    private static final String NGINX_IMAGE_NAME = "nginx:latest";
-    private static final int NGINX_FIXED_PORT = 8088;
     private static final int NGINX_CONTAINER_PORT = 80;
-    private static @Nullable FixedPortContainer nginxContainer;
 
-    @BeforeAll
-    static void setUp() {
-        nginxContainer = new FixedPortContainer(NGINX_IMAGE_NAME, NGINX_FIXED_PORT, NGINX_CONTAINER_PORT)
-                .withExposedPorts(NGINX_CONTAINER_PORT)
-                .withCopyFileToContainer(
-                        MountableFile.forClasspathResource("testdata/test.svg"),
-                        "/usr/share/nginx/html/test.svg"
-                )
-                .withCopyFileToContainer(
-                        MountableFile.forClasspathResource("testdata/test.png"),
-                        "/usr/share/nginx/html/test.png"
-                );
-        nginxContainer.start();
-    }
-
-    @AfterAll
-    static void tearDown() {
-        if (nginxContainer != null) {
-            nginxContainer.stop();
-        }
-    }
+    @Container
+    private static final GenericContainer<?> NGINX = new GenericContainer<>("nginx:latest")
+            .withExposedPorts(NGINX_CONTAINER_PORT)
+            .withCopyFileToContainer(
+                    MountableFile.forClasspathResource("testdata/test.svg"),
+                    "/usr/share/nginx/html/test.svg"
+            )
+            .withCopyFileToContainer(
+                    MountableFile.forClasspathResource("testdata/test.png"),
+                    "/usr/share/nginx/html/test.png"
+            );
 
     private static Stream<Arguments> provideDataForDisabledTest() {
         return Stream.of(
@@ -110,11 +101,15 @@ class DevoxxPluginTest {
 
     @Test
     @SuppressWarnings("ZoneIdOfZ") // because that is what the JSON interface in production uses
-    void getSessions() {
+    void getSessions(@TempDir final Path tempDir) throws IOException {
+        final var baseUrl = "http://" + NGINX.getHost() + ":" + NGINX.getMappedPort(NGINX_CONTAINER_PORT);
+        final var template = Files.readString(Path.of("src/test/resources/testdata/devoxx.json"));
+        final var fixture = Files.writeString(tempDir.resolve("devoxx.json"), template.replace("${baseUrl}", baseUrl));
+
         final var timezone = ZoneId.of("Z");
         final var appConfig = mock(AppConfig.class);
         final var devoxxConfig = new DevoxxConfig(
-                "file:src/test/resources/testdata/devoxx.json?eventId=${event}&weekday=${weekday}",
+                fixture.toUri() + "?eventId=${event}&weekday=${weekday}",
                 "BBAD", "monday");
         when(appConfig.devoxx()).thenReturn(devoxxConfig);
         when(appConfig.timezone()).thenReturn(timezone);
@@ -143,15 +138,15 @@ class DevoxxPluginTest {
                 session.speakers().get(1));
         assertEquals(Language.UNKNOWN, session.language());
 
-        assertTracks(sessions);
+        assertTracks(sessions, baseUrl);
     }
 
-    private void assertTracks(final List<Session> sessions) {
+    private void assertTracks(final List<Session> sessions, final String baseUrl) {
         // the first session contains a PNG wrapped in an SVG
         final var expectedPNG = """
                 <svg width="500" height="500" xmlns="http://www.w3.org/2000/svg">
-                    <image href="http://localhost:8088/test.png" x="0" y="0" width="40" height="40"/>
-                </svg>""";
+                    <image href="%s/test.png" x="0" y="0" width="40" height="40"/>
+                </svg>""".formatted(baseUrl);
         assertEquals(expectedPNG, sessions.get(0).track().svgCode().trim());
 
         // the second session contains an SVG
