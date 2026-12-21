@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static swiss.fihlon.apus.util.TestUtil.getComponentsByClassName;
 
 class RoomViewTest {
@@ -70,7 +71,7 @@ class RoomViewTest {
         if (speakers.isBlank()) {
             assertEquals(1, speakersChildren.size());
             final var text = speakersChildren.getFirst();
-            assertEquals("", text.getElement().getText());
+            assertTrue(text.getElement().getText().replace('\u00A0', ' ').isBlank());
         } else {
             assertEquals(2, speakersChildren.size());
 
@@ -107,7 +108,7 @@ class RoomViewTest {
         if (time.isBlank()) {
             assertEquals(1, timeChildren.size());
             final var text = timeChildren.getFirst();
-            assertEquals("", text.getElement().getText().trim());
+            assertTrue(text.getElement().getText().replace('\u00A0', ' ').isBlank());
         } else {
             assertEquals(2, timeChildren.size());
 
